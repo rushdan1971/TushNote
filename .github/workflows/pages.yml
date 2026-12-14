@@ -21,6 +21,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     permissions:
+      contents: read   # প্রাইভেট repo-তে ফাইল পড়ার জন্য এটা লাগে (job-এর permissions ওপরেরটাকে বদলে দেয়)
       pages: write
       id-token: write
     environment:
