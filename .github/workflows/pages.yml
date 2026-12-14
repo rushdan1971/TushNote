@@ -1,0 +1,75 @@
+# অ্যাপ প্রকাশ। দুভাবে কাজ করে:
+#   (ক) repo-তে ফাইলগুলো আলাদা করে তোলা থাকলে সেগুলো থেকে,
+#   (খ) repo-তে শুধু অ্যাপের ZIP (tushnote-github-repo.zip) তোলা থাকলে ZIP খুলে তার ভেতরের ফাইল থেকে।
+# প্রতিবার main-এ কিছু সেভ (commit) বা আপলোড করলে:
+# 1) ফাইলগুলো ঠিক আছে কিনা যাচাই হয়  2) অ্যাপ নিজে থেকে GitHub Pages-এ নতুন করে বসে যায়
+name: অ্যাপ প্রকাশ (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:        # Actions ট্যাব থেকে হাতে চালানোর বোতাম
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: ZIP থেকে ফাইল খুলে নিন (repo-তে শুধু ZIP তোলা থাকলে)
+        run: |
+          set -e
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 1 ]; then
+            echo "::error::repo-র মূল পাতায় একটির বেশি ZIP আছে (${zips[*]}). শুধু নতুনটি রেখে বাকিগুলো মুছে আবার চালান।"
+            exit 1
+          fi
+          if [ ${#zips[@]} -eq 1 ]; then
+            echo "ZIP পাওয়া গেছে: ${zips[0]}। ভেতরের ফাইলগুলো অ্যাপের উৎস হিসেবে ব্যবহার হবে (একই নামের ফাইল থাকলে ZIP-এরটাই চলবে)।"
+            rm -rf _unz && mkdir _unz
+            unzip -q "${zips[0]}" -d _unz
+            src=_unz
+            if [ ! -f _unz/index.html ]; then
+              dirs=$(find _unz -mindepth 1 -maxdepth 1 -type d ! -name '__MACOSX')
+              if [ "$(echo "$dirs" | grep -c .)" -eq 1 ]; then src="$dirs"; fi
+            fi
+            if [ ! -f "$src/index.html" ]; then
+              echo "::error::ZIP-এর ভেতরে index.html পাওয়া যায়নি। অ্যাপের ZIP-টাই (tushnote-github-repo.zip) তুলেছেন কিনা দেখুন।"
+              exit 1
+            fi
+            rm -rf "$src/.github"
+            cp -a "$src"/. .
+            rm -rf _unz
+            ls
+          fi
+
+      - name: ফাইল ও library.js যাচাই (ভুল থাকলে এখানেই থামে, আগের ঠিক অ্যাপ চালু থাকে)
+        run: node tools/check.mjs
+
+      - name: শুধু অ্যাপের ফাইলগুলো আলাদা ফোল্ডারে নিন
+        run: |
+          mkdir _site
+          cp index.html app.css app.js library.js sw.js manifest.webmanifest icon-192.png icon-512.png _site/
+          # ফোনের ক্যাশ যেন নিজে থেকে নতুন হয়: প্রতি প্রকাশে ক্যাশের নাম বদলে যায়
+          sed -i "s/df-shell-[A-Za-z0-9]*/df-shell-${GITHUB_SHA::7}/" _site/sw.js
+          grep -n "const CACHE" _site/sw.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
